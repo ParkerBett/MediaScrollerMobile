@@ -22,12 +22,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Notes
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
@@ -71,7 +74,7 @@ private fun MediaApp() {
     var filter by remember { mutableStateOf(Filter.ALL) }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    var detailsItem by remember { mutableStateOf<Media?>(null) }
+    var isVideoPlaying by remember { mutableStateOf(false) }
     var showFolderManager by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -105,6 +108,7 @@ private fun MediaApp() {
         }
     }
     val pagerState = key(filter, shown.size) { rememberPagerState(pageCount = { shown.size }) }
+    LaunchedEffect(pagerState.currentPage, filter) { isVideoPlaying = false }
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Color.Black,
@@ -129,14 +133,15 @@ private fun MediaApp() {
                     MediaPage(
                         item = item,
                         isCurrent = pagerState.currentPage == page,
-                        onOpen = { openMedia(context, item) },
-                        onInfo = { detailsItem = item }
+                        onVideoPlayingChanged = { playing ->
+                            if (pagerState.currentPage == page) isVideoPlaying = playing
+                        }
                     )
                 }
             }
 
-            // Floating header keeps navigation available without taking space from the media.
-            Column(
+            // Floating header stays out of the way while a video is playing.
+            if (!isVideoPlaying) Column(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth()
                     .background(Color(0x99000000)).padding(top = 8.dp, bottom = 8.dp)
             ) {
@@ -246,23 +251,6 @@ private fun MediaApp() {
                 )
             }
 
-            detailsItem?.let { item ->
-                AlertDialog(
-                    onDismissRequest = { detailsItem = null },
-                    title = { Text(item.name) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Type: ${item.mime}")
-                            Text("Folder: ${item.folder}")
-                            Text("Location: ${item.uri}")
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { detailsItem = null }) { Text("Close") }
-                    },
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            }
         }
     }
 }
@@ -290,13 +278,12 @@ private fun EmptyLibrary(onAddFolder: () -> Unit) {
 private fun MediaPage(
     item: Media,
     isCurrent: Boolean,
-    onOpen: () -> Unit,
-    onInfo: () -> Unit
+    onVideoPlayingChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (item.kind) {
-            Kind.IMAGE -> ImageContent(item)
+            Kind.IMAGE -> if (isCurrent) ImageContent(item) else MediaPlaceholder(item)
             Kind.VIDEO -> {
                 key(item.uri, isCurrent) {
                     if (isCurrent) {
@@ -312,6 +299,7 @@ private fun MediaPage(
                                             player.isLooping = true
                                             start()
                                             playing = true
+                                            onVideoPlayingChanged(true)
                                         }
                                     }
                                 },
@@ -320,13 +308,15 @@ private fun MediaPage(
                                         if (view.isPlaying) {
                                             view.pause()
                                             playing = false
+                                            onVideoPlayingChanged(false)
                                         } else {
                                             view.start()
                                             playing = true
+                                            onVideoPlayingChanged(true)
                                         }
                                     }
                                 },
-                                onRelease = { it.stopPlayback(); videoView = null }
+                                onRelease = { it.stopPlayback(); videoView = null; onVideoPlayingChanged(false) }
                             )
                             if (!playing) {
                                 Icon(
@@ -345,13 +335,56 @@ private fun MediaPage(
             Kind.AUDIO -> MediaPlaceholder(item)
         }
 
+        val prefs = remember { context.getSharedPreferences("media_scroller", 0) }
+        val itemKey = remember(item.uri) { item.uri.toString().hashCode().toString() }
+        var liked by remember(item.uri) { mutableStateOf(prefs.getBoolean("liked_$itemKey", false)) }
+        var favorite by remember(item.uri) { mutableStateOf(prefs.getBoolean("favorite_$itemKey", false)) }
+        var note by remember(item.uri) { mutableStateOf(prefs.getString("note_$itemKey", "").orEmpty()) }
+        var showNotes by remember(item.uri) { mutableStateOf(false) }
+
         Column(
             Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            FeedAction(Icons.Default.OpenInNew, "Open", onOpen)
-            FeedAction(Icons.Default.Info, "Details", onInfo)
+            FeedAction(if (liked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt, if (liked) "Liked" else "Like") {
+                liked = !liked
+                prefs.edit().putBoolean("liked_$itemKey", liked).apply()
+            }
+            FeedAction(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (favorite) "Saved" else "Favorite") {
+                favorite = !favorite
+                prefs.edit().putBoolean("favorite_$itemKey", favorite).apply()
+            }
+            FeedAction(Icons.Default.Notes, "Notes") { showNotes = true }
+        }
+
+        if (showNotes) {
+            AlertDialog(
+                onDismissRequest = { showNotes = false },
+                title = { Text("Notes") },
+                text = {
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 8,
+                        placeholder = { Text("Write a note about this media...") }
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        prefs.edit().putString("note_$itemKey", note).apply()
+                        showNotes = false
+                    }) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        note = prefs.getString("note_$itemKey", "").orEmpty()
+                        showNotes = false
+                    }) { Text("Cancel") }
+                }
+            )
         }
 
         Column(
@@ -388,9 +421,18 @@ private fun ImageContent(item: Media) {
                 context.contentResolver.openInputStream(item.uri)?.use {
                     BitmapFactory.decodeStream(it, null, bounds)
                 }
-                val maxDimension = maxOf(bounds.outWidth, bounds.outHeight)
-                val sample = if (maxDimension > 0) (maxDimension / 1800).coerceAtLeast(1) else 1
-                val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                val targetWidth = 1440
+                val targetHeight = 1920
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= targetWidth ||
+                    bounds.outHeight / (sample * 2) >= targetHeight) {
+                    sample *= 2
+                }
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
                 context.contentResolver.openInputStream(item.uri)?.use {
                     BitmapFactory.decodeStream(it, null, options)
                 }
@@ -447,15 +489,6 @@ private fun FeedAction(
             modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x77000000))
         ) { Icon(icon, label, tint = Color.White) }
         Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
-    }
-}
-
-private fun openMedia(context: android.content.Context, item: Media) {
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(item.uri, item.mime)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        })
     }
 }
 

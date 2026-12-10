@@ -10,7 +10,8 @@ A native Android media browser with an immersive, TikTok-inspired vertical feed.
 - Filter the feed by All, Images, Videos, or Audio.
 - Add multiple folders to one library and remove individual folders later.
 - Keep folder access between launches using Android's Storage Access Framework.
-- View file details or open an item in another compatible app.
+- Like and favorite individual media items.
+- Save private notes against individual media items.
 - No account, uploads, social feed, or broad storage permission required.
 
 ## Selecting multiple folders
