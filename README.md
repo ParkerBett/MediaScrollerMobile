@@ -19,7 +19,7 @@ Android's standard system folder picker selects one folder per picker session. I
 
 ## Build without Android Studio
 
-Install JDK 17 and Android SDK Platform 35 plus Build Tools 35.0.0. Set `ANDROID_HOME` to your SDK folder and ensure `platform-tools` and `cmdline-tools\\latest\\bin` are on PATH.
+Install JDK 17 and Android SDK Platform 35 plus Build Tools 35.0.0. Set `ANDROID_HOME` to your SDK folder and ensure `platform-tools` and `cmdline-tools\latest\bin` are on PATH.
 
 From PowerShell, run:
 
