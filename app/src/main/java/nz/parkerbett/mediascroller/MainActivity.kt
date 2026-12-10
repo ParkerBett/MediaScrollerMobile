@@ -13,6 +13,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -26,8 +29,6 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Notes
-import androidx.compose.material.icons.filled.ThumbUp
-import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
@@ -52,7 +53,7 @@ import kotlinx.coroutines.withContext
 
 private enum class Kind { IMAGE, VIDEO, AUDIO }
 private enum class Filter(val label: String) { ALL("All"), IMAGES("Images"), VIDEOS("Videos"), AUDIO("Audio") }
-private enum class LibrarySection { FEED, LIKED, FAVORITES, NOTES }
+private enum class LibrarySection { FEED, FAVORITES, NOTES }
 private data class Media(val uri: Uri, val name: String, val mime: String, val kind: Kind, val folder: String)
 
 class MainActivity : ComponentActivity() {
@@ -79,6 +80,7 @@ private fun MediaApp() {
     var showFolderManager by remember { mutableStateOf(false) }
     var section by remember { mutableStateOf(LibrarySection.FEED) }
     var metadataRevision by remember { mutableIntStateOf(0) }
+    var selectedFavorite by remember { mutableStateOf<Media?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -105,14 +107,16 @@ private fun MediaApp() {
     val shown = remember(media, section, metadataRevision) {
         when (section) {
             LibrarySection.FEED -> media
-            LibrarySection.LIKED -> media.filter { prefs.getBoolean("liked_${it.uri.toString().hashCode()}", false) }
-            LibrarySection.FAVORITES -> media.filter { prefs.getBoolean("favorite_${it.uri.toString().hashCode()}", false) }
+            LibrarySection.FAVORITES -> media.filter { it.kind == Kind.VIDEO && prefs.getBoolean("favorite_${it.uri.toString().hashCode()}", false) }
             LibrarySection.NOTES -> media.filter { !prefs.getString("note_${it.uri.toString().hashCode()}", "").isNullOrBlank() }
         }
     }
     val pagerState = rememberPagerState(pageCount = { shown.size })
 
-    LaunchedEffect(section) { if (shown.isNotEmpty()) pagerState.scrollToPage(0) }
+    LaunchedEffect(section) {
+        selectedFavorite = null
+        if (shown.isNotEmpty()) pagerState.scrollToPage(0)
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Color.Black,
@@ -125,6 +129,55 @@ private fun MediaApp() {
                     CircularProgressIndicator(color = Color.White)
                 }
                 folders.isEmpty() -> EmptyLibrary { showFolderManager = true }
+                section == LibrarySection.FAVORITES && selectedFavorite == null -> {
+                    if (shown.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No favorite videos yet.", color = Color.White)
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxSize().padding(bottom = 88.dp, top = 12.dp),
+                            contentPadding = PaddingValues(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(shown, key = { it.uri.toString() }) { item ->
+                                Column(
+                                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                                        .background(Color(0xFF202020))
+                                        .clickable { selectedFavorite = item }
+                                        .padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(112.dp)
+                                            .clip(MaterialTheme.shapes.small)
+                                            .background(Color(0xFF101010)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.Movie, contentDescription = null,
+                                            tint = Color.White, modifier = Modifier.size(42.dp))
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(item.name, color = Color.White, maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+                section == LibrarySection.FAVORITES && selectedFavorite != null -> {
+                    Box(Modifier.fillMaxSize()) {
+                        MediaPage(item = selectedFavorite!!, isCurrent = true,
+                            onMetadataChanged = { metadataRevision++ })
+                        TextButton(
+                            onClick = { selectedFavorite = null },
+                            modifier = Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 8.dp)
+                        ) { Text("Back to favorites", color = Color.White) }
+                    }
+                }
                 shown.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("No matching media found.", color = Color.White)
                 }
@@ -134,7 +187,8 @@ private fun MediaApp() {
                     key = { page -> shown[page].uri.toString() }
                 ) { page ->
                     val item = shown[page]
-                    MediaPage(item = item, isCurrent = pagerState.currentPage == page, onMetadataChanged = { metadataRevision++ })
+                    MediaPage(item = item, isCurrent = pagerState.currentPage == page,
+                        onMetadataChanged = { metadataRevision++ })
                 }
             }
 
@@ -154,17 +208,6 @@ private fun MediaApp() {
                             selectedTextColor = Color(0xFFFF8295),
                             indicatorColor = Color(0xFF44212A),
                             unselectedIconColor = Color.LightGray,
-                            unselectedTextColor = Color.LightGray
-                        )
-                    )
-                    NavigationBarItem(
-                        selected = section == LibrarySection.LIKED,
-                        onClick = { section = LibrarySection.LIKED },
-                        icon = { Icon(Icons.Default.ThumbUp, contentDescription = "Liked") },
-                        label = { Text("Liked") },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color(0xFFFF8295), selectedTextColor = Color(0xFFFF8295),
-                            indicatorColor = Color(0xFF44212A), unselectedIconColor = Color.LightGray,
                             unselectedTextColor = Color.LightGray
                         )
                     )
@@ -329,22 +372,17 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
 
         val prefs = remember { context.getSharedPreferences("media_scroller", 0) }
         val itemKey = remember(item.uri) { item.uri.toString().hashCode().toString() }
-        var liked by remember(item.uri) { mutableStateOf(prefs.getBoolean("liked_$itemKey", false)) }
         var favorite by remember(item.uri) { mutableStateOf(prefs.getBoolean("favorite_$itemKey", false)) }
         var note by remember(item.uri) { mutableStateOf(prefs.getString("note_$itemKey", "").orEmpty()) }
         var showNotes by remember(item.uri) { mutableStateOf(false) }
 
-        Column(
-            Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            FeedAction(if (liked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt, if (liked) "Liked" else "Like") {
-                liked = !liked
-                prefs.edit().putBoolean("liked_$itemKey", liked).apply()
-                onMetadataChanged()
-            }
-            FeedAction(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (favorite) "Saved" else "Favorite") {
+            FeedAction(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                if (favorite) "Saved" else "Favorite") {
                 favorite = !favorite
                 prefs.edit().putBoolean("favorite_$itemKey", favorite).apply()
                 onMetadataChanged()
@@ -384,7 +422,7 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
 
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth(0.82f)
-                .padding(start = 18.dp, bottom = 104.dp, end = 8.dp)
+                .padding(start = 18.dp, bottom = 132.dp, end = 8.dp)
         ) {
             Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
