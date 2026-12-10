@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
-import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -50,6 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.documentfile.provider.DocumentFile
+import androidx.media3.common.MediaItem as PlayerMediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -217,7 +219,7 @@ private fun MediaApp() {
                 }
                 section == LibrarySection.FAVORITES && selectedFavorite != null -> {
                     Box(Modifier.fillMaxSize()) {
-                        Box(Modifier.fillMaxSize().padding(bottom = 80.dp)) {
+                        Box(Modifier.fillMaxSize().padding(bottom = 96.dp)) {
                             MediaPage(item = selectedFavorite!!, isCurrent = true,
                                 onMetadataChanged = { metadataRevision++ })
                         }
@@ -237,22 +239,8 @@ private fun MediaApp() {
                 ) { page ->
                     val item = shown[page]
                     MediaPage(item = item, isCurrent = pagerState.currentPage == page,
-                        onMetadataChanged = { metadataRevision++ })
-                }
-            }
-
-            if (section == LibrarySection.FEED && media.isNotEmpty() && !busy) {
-                FilledTonalButton(
-                    onClick = { shuffleSeed = kotlin.random.Random.nextInt() },
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 16.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = Color(0xCC202020),
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(Icons.Default.Shuffle, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Shuffle")
+                        onMetadataChanged = { metadataRevision++ },
+                        onShuffle = { shuffleSeed = kotlin.random.Random.nextInt() })
                 }
             }
 
@@ -421,7 +409,7 @@ private fun EmptyLibrary(onAddFolder: () -> Unit) {
 }
 
 @Composable
-private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> Unit) {
+private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> Unit, onShuffle: (() -> Unit)? = null) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("media_scroller", 0) }
     val itemKey = remember(item.uri) { item.uri.toString().hashCode().toString() }
@@ -429,19 +417,19 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
     var note by remember(item.uri) { mutableStateOf(prefs.getString("note_$itemKey", "").orEmpty()) }
     var showNotes by remember(item.uri) { mutableStateOf(false) }
 
-    var videoView by remember(item.uri) { mutableStateOf<VideoView?>(null) }
+    var player by remember(item.uri) { mutableStateOf<ExoPlayer?>(null) }
     var playing by remember(item.uri) { mutableStateOf(false) }
     var durationMs by remember(item.uri) { mutableLongStateOf(0L) }
     var positionMs by remember(item.uri) { mutableLongStateOf(0L) }
     var seekPosition by remember(item.uri) { mutableFloatStateOf(0f) }
     var seeking by remember(item.uri) { mutableStateOf(false) }
 
-    LaunchedEffect(videoView, isCurrent, seeking) {
-        while (isCurrent && videoView != null) {
-            val view = videoView
-            if (view != null && !seeking) {
-                positionMs = view.currentPosition.coerceAtLeast(0).toLong()
-                durationMs = view.duration.coerceAtLeast(0).toLong()
+    LaunchedEffect(player, isCurrent, seeking) {
+        while (isCurrent && player != null) {
+            val activePlayer = player
+            if (activePlayer != null && !seeking) {
+                positionMs = activePlayer.currentPosition.coerceAtLeast(0L)
+                durationMs = activePlayer.duration.coerceAtLeast(0L)
                 seekPosition = positionMs.toFloat()
             }
             delay(250)
@@ -457,35 +445,43 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                         if (isCurrent) {
                             AndroidView(
                                 factory = { viewContext ->
-                                    VideoView(viewContext).apply {
-                                        videoView = this
-                                        setVideoURI(item.uri)
-                                        setOnPreparedListener { player ->
-                                            player.isLooping = true
-                                            durationMs = player.duration.coerceAtLeast(0).toLong()
-                                            start()
-                                            playing = true
-                                        }
-                                        setOnCompletionListener {
-                                            start()
-                                            playing = true
-                                        }
+                                    val exoPlayer = ExoPlayer.Builder(viewContext).build().apply {
+                                        setMediaItem(PlayerMediaItem.fromUri(item.uri))
+                                        repeatMode = ExoPlayer.REPEAT_MODE_ONE
+                                        addListener(object : androidx.media3.common.Player.Listener {
+                                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                                durationMs = duration.coerceAtLeast(0L)
+                                                playing = isPlaying
+                                            }
+                                            override fun onIsPlayingChanged(isPlayingNow: Boolean) {
+                                                playing = isPlayingNow
+                                            }
+                                        })
+                                        prepare()
+                                        playWhenReady = true
+                                    }
+                                    player = exoPlayer
+                                    PlayerView(viewContext).apply {
+                                        useController = false
+                                        this.player = exoPlayer
                                     }
                                 },
                                 modifier = Modifier.fillMaxSize().clickable {
-                                    videoView?.let { view ->
-                                        if (view.isPlaying) {
-                                            view.pause()
+                                    player?.let { activePlayer ->
+                                        if (activePlayer.isPlaying) {
+                                            activePlayer.pause()
                                             playing = false
                                         } else {
-                                            view.start()
+                                            activePlayer.play()
                                             playing = true
                                         }
                                     }
                                 },
                                 onRelease = {
-                                    it.stopPlayback()
-                                    if (videoView === it) videoView = null
+                                    val releasedPlayer = it.player
+                                    releasedPlayer?.release()
+                                    it.player = null
+                                    if (player === releasedPlayer) player = null
                                 }
                             )
                             if (!playing) {
@@ -526,6 +522,10 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
+                    if (onShuffle != null) {
+                        FeedAction(Icons.Default.Shuffle, "Shuffle", onShuffle)
+                        Spacer(Modifier.width(8.dp))
+                    }
                     FeedAction(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         if (favorite) "Favorited" else "Favorite") {
                         favorite = !favorite
@@ -548,7 +548,7 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                                 seekPosition = it
                             },
                             onValueChangeFinished = {
-                                videoView?.seekTo(seekPosition.toInt())
+                                player?.seekTo(seekPosition.toLong())
                                 positionMs = seekPosition.toLong()
                                 seeking = false
                             },
