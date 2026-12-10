@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -51,6 +52,7 @@ import kotlinx.coroutines.withContext
 
 private enum class Kind { IMAGE, VIDEO, AUDIO }
 private enum class Filter(val label: String) { ALL("All"), IMAGES("Images"), VIDEOS("Videos"), AUDIO("Audio") }
+private enum class LibrarySection { FEED, LIKED, FAVORITES, NOTES }
 private data class Media(val uri: Uri, val name: String, val mime: String, val kind: Kind, val folder: String)
 
 class MainActivity : ComponentActivity() {
@@ -75,6 +77,8 @@ private fun MediaApp() {
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var showFolderManager by remember { mutableStateOf(false) }
+    var section by remember { mutableStateOf(LibrarySection.FEED) }
+    var metadataRevision by remember { mutableIntStateOf(0) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -98,8 +102,17 @@ private fun MediaApp() {
         busy = false
     }
 
-    val shown = media
+    val shown = remember(media, section, metadataRevision) {
+        when (section) {
+            LibrarySection.FEED -> media
+            LibrarySection.LIKED -> media.filter { prefs.getBoolean("liked_${it.uri.toString().hashCode()}", false) }
+            LibrarySection.FAVORITES -> media.filter { prefs.getBoolean("favorite_${it.uri.toString().hashCode()}", false) }
+            LibrarySection.NOTES -> media.filter { !prefs.getString("note_${it.uri.toString().hashCode()}", "").isNullOrBlank() }
+        }
+    }
     val pagerState = rememberPagerState(pageCount = { shown.size })
+
+    LaunchedEffect(section) { pagerState.scrollToPage(0) }
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Color.Black,
@@ -121,28 +134,73 @@ private fun MediaApp() {
                     key = { page -> shown[page].uri.toString() }
                 ) { page ->
                     val item = shown[page]
-                    MediaPage(item = item, isCurrent = pagerState.currentPage == page)
+                    MediaPage(item = item, isCurrent = pagerState.currentPage == page, onMetadataChanged = { metadataRevision++ })
                 }
             }
 
             if (folders.isNotEmpty()) {
-                Row(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                NavigationBar(
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    containerColor = Color(0xFF171717),
+                    contentColor = Color.White
                 ) {
-                    Text("${folders.size} folders in your library", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
-                    TextButton(onClick = {
-                        folders.toList().forEach { uri ->
-                            runCatching {
-                                context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                        }
-                        folders.clear()
-                        prefs.edit().remove("folders").apply()
-                        media = emptyList()
-                    }) { Text("Clear library", color = Color.White) }
+                    NavigationBarItem(
+                        selected = section == LibrarySection.FEED,
+                        onClick = { section = LibrarySection.FEED },
+                        icon = { Icon(Icons.Default.Home, contentDescription = "Feed") },
+                        label = { Text("Feed") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFFFF8295),
+                            selectedTextColor = Color(0xFFFF8295),
+                            indicatorColor = Color(0xFF44212A),
+                            unselectedIconColor = Color.LightGray,
+                            unselectedTextColor = Color.LightGray
+                        )
+                    )
+                    NavigationBarItem(
+                        selected = section == LibrarySection.LIKED,
+                        onClick = { section = LibrarySection.LIKED },
+                        icon = { Icon(Icons.Default.ThumbUp, contentDescription = "Liked") },
+                        label = { Text("Liked") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFFFF8295), selectedTextColor = Color(0xFFFF8295),
+                            indicatorColor = Color(0xFF44212A), unselectedIconColor = Color.LightGray,
+                            unselectedTextColor = Color.LightGray
+                        )
+                    )
+                    NavigationBarItem(
+                        selected = section == LibrarySection.FAVORITES,
+                        onClick = { section = LibrarySection.FAVORITES },
+                        icon = { Icon(Icons.Default.Favorite, contentDescription = "Favorites") },
+                        label = { Text("Favorites") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFFFF8295), selectedTextColor = Color(0xFFFF8295),
+                            indicatorColor = Color(0xFF44212A), unselectedIconColor = Color.LightGray,
+                            unselectedTextColor = Color.LightGray
+                        )
+                    )
+                    NavigationBarItem(
+                        selected = section == LibrarySection.NOTES,
+                        onClick = { section = LibrarySection.NOTES },
+                        icon = { Icon(Icons.Default.Notes, contentDescription = "Notes") },
+                        label = { Text("Notes") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFFFF8295), selectedTextColor = Color(0xFFFF8295),
+                            indicatorColor = Color(0xFF44212A), unselectedIconColor = Color.LightGray,
+                            unselectedTextColor = Color.LightGray
+                        )
+                    )
+                    NavigationBarItem(
+                        selected = showFolderManager,
+                        onClick = { showFolderManager = true },
+                        icon = { Icon(Icons.Default.FolderOpen, contentDescription = "Folders") },
+                        label = { Text("Folders") },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFFFF8295), selectedTextColor = Color(0xFFFF8295),
+                            indicatorColor = Color(0xFF44212A), unselectedIconColor = Color.LightGray,
+                            unselectedTextColor = Color.LightGray
+                        )
+                    )
                 }
             }
 
@@ -216,7 +274,7 @@ private fun EmptyLibrary(onAddFolder: () -> Unit) {
 }
 
 @Composable
-private fun MediaPage(item: Media, isCurrent: Boolean) {
+private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> Unit) {
     val context = LocalContext.current
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (item.kind) {
@@ -285,10 +343,12 @@ private fun MediaPage(item: Media, isCurrent: Boolean) {
             FeedAction(if (liked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt, if (liked) "Liked" else "Like") {
                 liked = !liked
                 prefs.edit().putBoolean("liked_$itemKey", liked).apply()
+                onMetadataChanged()
             }
             FeedAction(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (favorite) "Saved" else "Favorite") {
                 favorite = !favorite
                 prefs.edit().putBoolean("favorite_$itemKey", favorite).apply()
+                onMetadataChanged()
             }
             FeedAction(Icons.Default.Notes, "Notes") { showNotes = true }
         }
@@ -310,6 +370,7 @@ private fun MediaPage(item: Media, isCurrent: Boolean) {
                 confirmButton = {
                     TextButton(onClick = {
                         prefs.edit().putString("note_$itemKey", note).apply()
+                        onMetadataChanged()
                         showNotes = false
                     }) { Text("Save") }
                 },
