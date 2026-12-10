@@ -219,7 +219,7 @@ private fun MediaApp() {
                 }
                 section == LibrarySection.FAVORITES && selectedFavorite != null -> {
                     Box(Modifier.fillMaxSize()) {
-                        Box(Modifier.fillMaxSize().padding(bottom = 96.dp)) {
+                        Box(Modifier.fillMaxSize().padding(bottom = 112.dp)) {
                             MediaPage(item = selectedFavorite!!, isCurrent = true,
                                 onMetadataChanged = { metadataRevision++ })
                         }
@@ -234,7 +234,7 @@ private fun MediaApp() {
                 }
                 else -> VerticalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize().padding(bottom = 80.dp),
+                    modifier = Modifier.fillMaxSize().padding(bottom = 112.dp),
                     key = { page -> shown[page].uri.toString() }
                 ) { page ->
                     val item = shown[page]
