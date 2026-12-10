@@ -594,20 +594,16 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                     }
                     if (item.kind == Kind.VIDEO) {
                         Box {
-                            TextButton(
-                                onClick = { speedMenuExpanded = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("${playbackSpeed}x", color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge)
+                            FeedAction(Icons.Default.Tune, "${formatSpeed(playbackSpeed)}x") {
+                                speedMenuExpanded = true
                             }
                             DropdownMenu(
                                 expanded = speedMenuExpanded,
                                 onDismissRequest = { speedMenuExpanded = false }
                             ) {
-                                (1..30).map { it / 10f }.forEach { speed ->
+                                listOf(0.1f, 0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 3f).forEach { speed ->
                                     DropdownMenuItem(
-                                        text = { Text("${"%.1f".format(speed)}x") },
+                                        text = { Text("${formatSpeed(speed)}x") },
                                         onClick = {
                                             playbackSpeed = speed
                                             player?.setPlaybackSpeed(speed)
@@ -691,6 +687,9 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
         }
     }
 }
+
+private fun formatSpeed(speed: Float): String =
+    if (speed % 1f == 0f) speed.toInt().toString() else speed.toString().trimEnd('0').trimEnd('.')
 
 private fun formatTime(milliseconds: Long): String {
     val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
