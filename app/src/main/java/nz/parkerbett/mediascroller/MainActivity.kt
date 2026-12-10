@@ -1,29 +1,41 @@
 package nz.parkerbett.mediascroller
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -53,6 +65,8 @@ private fun MediaApp() {
     var filter by remember { mutableStateOf(Filter.ALL) }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
+    var detailsItem by remember { mutableStateOf<Media?>(null) }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             runCatching {
@@ -62,6 +76,7 @@ private fun MediaApp() {
             }
         }
     }
+
     LaunchedEffect(folders.toList(), refresh) {
         busy = true
         media = withContext(Dispatchers.IO) {
@@ -73,6 +88,7 @@ private fun MediaApp() {
         }
         busy = false
     }
+
     val shown = media.filter {
         when (filter) {
             Filter.ALL -> true
@@ -81,79 +97,286 @@ private fun MediaApp() {
             Filter.AUDIO -> it.kind == Kind.AUDIO
         }
     }
-    MaterialTheme(colorScheme = darkColorScheme()) {
-        Scaffold(topBar = {
-            TopAppBar(title = { Column {
-                Text("Media Scroller")
-                Text("${shown.size} items", style = MaterialTheme.typography.labelSmall)
-            } }, actions = {
-                IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "Refresh") }
-                IconButton(onClick = { picker.launch(null) }) { Icon(Icons.Default.FolderOpen, "Add folder") }
-            })
-        }) { inset ->
-            Column(Modifier.fillMaxSize().padding(inset).padding(horizontal = 14.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.padding(vertical = 10.dp)) {
+    val pagerState = key(filter, shown.size) { rememberPagerState(pageCount = { shown.size }) }
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        background = Color.Black,
+        surface = Color(0xFF171717),
+        primary = Color(0xFFFF3B5C)
+    )) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            when {
+                busy -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.White)
+                }
+                folders.isEmpty() -> EmptyLibrary { picker.launch(null) }
+                shown.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("No matching media found.", color = Color.White)
+                }
+                else -> VerticalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    key = { page -> shown[page].uri.toString() }
+                ) { page ->
+                    val item = shown[page]
+                    MediaPage(
+                        item = item,
+                        isCurrent = pagerState.currentPage == page,
+                        onOpen = { openMedia(context, item) },
+                        onInfo = { detailsItem = item }
+                    )
+                }
+            }
+
+            // Floating header keeps navigation available without taking space from the media.
+            Column(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .background(Color(0x99000000)).padding(top = 8.dp, bottom = 8.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("MediaScroller", style = MaterialTheme.typography.titleLarge,
+                        color = Color.White, modifier = Modifier.weight(1f))
+                    Text(
+                        if (shown.isEmpty()) "0 items" else "${(pagerState.currentPage + 1).coerceAtMost(shown.size)} / ${shown.size}",
+                        style = MaterialTheme.typography.labelMedium, color = Color.White
+                    )
+                    IconButton(onClick = { refresh++ }) {
+                        Icon(Icons.Default.Refresh, "Refresh", tint = Color.White)
+                    }
+                    IconButton(onClick = { picker.launch(null) }) {
+                        Icon(Icons.Default.FolderOpen, "Add folder", tint = Color.White)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Filter.entries.forEach { f ->
-                        FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.label) })
+                        FilterChip(
+                            selected = filter == f,
+                            onClick = { filter = f },
+                            label = { Text(f.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color.White,
+                                selectedLabelColor = Color.Black,
+                                labelColor = Color.White,
+                                containerColor = Color(0x55333333)
+                            )
+                        )
                     }
                 }
-                if (busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                } else if (folders.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Choose a folder", style = MaterialTheme.typography.headlineSmall)
-                            Text("Browse images, videos, and audio from folders you select.")
-                            Button(onClick = { picker.launch(null) }, modifier = Modifier.padding(top = 12.dp)) {
-                                Text("Add folder")
-                            }
-                        }
-                    }
-                } else if (shown.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No matching media found.")
-                    }
-                } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
-                        items(shown, key = { it.uri.toString() }) { item ->
-                            Card(Modifier.fillMaxWidth().clickable {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                        setDataAndType(item.uri, item.mime)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    })
-                                }
-                            }) {
-                                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    val icon = when (item.kind) {
-                                        Kind.IMAGE -> Icons.Default.Image
-                                        Kind.VIDEO -> Icons.Default.Movie
-                                        Kind.AUDIO -> Icons.Default.AudioFile
-                                    }
-                                    Icon(icon, null, Modifier.size(36.dp))
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(item.folder, style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (folders.isNotEmpty()) {
+            }
+
+            if (folders.isNotEmpty()) {
+                Row(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
                     TextButton(onClick = {
                         folders.toList().forEach { uri ->
-                            runCatching { context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                            runCatching {
+                                context.contentResolver.releasePersistableUriPermission(
+                                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                )
+                            }
                         }
                         folders.clear()
                         prefs.edit().remove("folders").apply()
                         media = emptyList()
-                    }, modifier = Modifier.align(Alignment.End)) { Text("Clear folders") }
+                    }) { Text("Clear folders", color = Color.White) }
                 }
             }
+
+            detailsItem?.let { item ->
+                AlertDialog(
+                    onDismissRequest = { detailsItem = null },
+                    title = { Text(item.name) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Type: ${item.mime}")
+                            Text("Folder: ${item.folder}")
+                            Text("Location: ${item.uri}")
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { detailsItem = null }) { Text("Close") }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun EmptyLibrary(onAddFolder: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().background(Color.Black).padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.FolderOpen, null, tint = Color.White, modifier = Modifier.size(64.dp))
+        Spacer(Modifier.height(18.dp))
+        Text("Your media feed starts here", color = Color.White,
+            style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(8.dp))
+        Text("Choose folders on your device and swipe through your images, videos and audio.",
+            color = Color.LightGray)
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onAddFolder) { Text("Choose folders") }
+    }
+}
+
+@Composable
+private fun MediaPage(
+    item: Media,
+    isCurrent: Boolean,
+    onOpen: () -> Unit,
+    onInfo: () -> Unit
+) {
+    val context = LocalContext.current
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        when (item.kind) {
+            Kind.IMAGE -> ImageContent(item)
+            Kind.VIDEO -> {
+                key(item.uri, isCurrent) {
+                    if (isCurrent) {
+                        AndroidView(
+                            factory = { viewContext ->
+                                VideoView(viewContext).apply {
+                                    setVideoURI(item.uri)
+                                    setOnPreparedListener { player ->
+                                        player.isLooping = true
+                                        start()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            onRelease = { it.stopPlayback() }
+                        )
+                    } else {
+                        MediaPlaceholder(item)
+                    }
+                }
+            }
+            Kind.AUDIO -> MediaPlaceholder(item)
+        }
+
+        Column(
+            Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            FeedAction(Icons.Default.OpenInNew, "Open", onOpen)
+            FeedAction(Icons.Default.Info, "Details", onInfo)
+        }
+
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(0.82f)
+                .padding(start = 18.dp, bottom = 76.dp, end = 8.dp)
+        ) {
+            Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Text(item.folder, color = Color.LightGray, style = MaterialTheme.typography.bodySmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                when (item.kind) {
+                    Kind.IMAGE -> "PHOTO"
+                    Kind.VIDEO -> "VIDEO"
+                    Kind.AUDIO -> "AUDIO"
+                },
+                color = Color(0xFFFF8295), style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImageContent(item: Media) {
+    val context = LocalContext.current
+    var bitmap by remember(item.uri) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(item.uri) { mutableStateOf(false) }
+
+    LaunchedEffect(item.uri) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(item.uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+                val maxDimension = maxOf(bounds.outWidth, bounds.outHeight)
+                val sample = if (maxDimension > 0) (maxDimension / 1800).coerceAtLeast(1) else 1
+                val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                context.contentResolver.openInputStream(item.uri)?.use {
+                    BitmapFactory.decodeStream(it, null, options)
+                }
+            }.getOrNull()
+        }
+        failed = bitmap == null
+    }
+
+    when {
+        bitmap != null -> androidx.compose.foundation.Image(
+            bitmap = bitmap!!.asImageBitmap(),
+            contentDescription = item.name,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Fit
+        )
+        failed -> MediaPlaceholder(item)
+        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun MediaPlaceholder(item: Media) {
+    val icon = when (item.kind) {
+        Kind.IMAGE -> Icons.Default.Image
+        Kind.VIDEO -> Icons.Default.Movie
+        Kind.AUDIO -> Icons.Default.AudioFile
+    }
+    Column(
+        Modifier.fillMaxSize().background(Color(0xFF101010)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(92.dp))
+        Spacer(Modifier.height(14.dp))
+        Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (item.kind == Kind.AUDIO) {
+            Text("Audio file", color = Color.LightGray)
+        }
+    }
+}
+
+@Composable
+private fun FeedAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x77000000))
+        ) { Icon(icon, label, tint = Color.White) }
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+private fun openMedia(context: android.content.Context, item: Media) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(item.uri, item.mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
     }
 }
 
@@ -169,14 +392,25 @@ private fun scan(dir: DocumentFile, root: String, out: MutableList<Media>, depth
                 mime.startsWith("audio/") -> Kind.AUDIO
                 else -> null
             }
-            if (kind != null) out.add(Media(file.uri, file.name ?: "Unnamed", mime, kind, root))
+            if (kind != null) out.add(
+                Media(file.uri, file.name ?: "Unnamed", mime, kind, root)
+            )
         }
     }
 }
 
 private fun mimeFromName(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
-    "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "gif" -> "image/gif"; "webp" -> "image/webp"
-    "mp4", "m4v" -> "video/mp4"; "mkv" -> "video/x-matroska"; "webm" -> "video/webm"
-    "mp3" -> "audio/mpeg"; "m4a" -> "audio/mp4"; "wav" -> "audio/wav"; "flac" -> "audio/flac"; "ogg" -> "audio/ogg"
+    "jpg", "jpeg" -> "image/jpeg"
+    "png" -> "image/png"
+    "gif" -> "image/gif"
+    "webp" -> "image/webp"
+    "mp4", "m4v" -> "video/mp4"
+    "mkv" -> "video/x-matroska"
+    "webm" -> "video/webm"
+    "mp3" -> "audio/mpeg"
+    "m4a" -> "audio/mp4"
+    "wav" -> "audio/wav"
+    "flac" -> "audio/flac"
+    "ogg" -> "audio/ogg"
     else -> "application/octet-stream"
 }
