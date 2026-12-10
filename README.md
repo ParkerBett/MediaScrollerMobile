@@ -24,7 +24,7 @@ Install JDK 17 and Android SDK Platform 35 plus Build Tools 35.0.0. Set `ANDROID
 From PowerShell, run:
 
 ```powershell
-.\\build.ps1
+.\build.ps1
 ```
 
 The APK is produced at `app/build/outputs/apk/debug/app-debug.apk`.
