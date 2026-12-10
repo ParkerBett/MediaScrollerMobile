@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -143,8 +144,10 @@ private fun MediaApp() {
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("MediaScroller", style = MaterialTheme.typography.titleLarge,
-                        color = Color.White, modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text("MediaScroller", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                        Text("YOUR MEDIA", style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
+                    }
                     Text(
                         if (shown.isEmpty()) "0 items" else "${(pagerState.currentPage + 1).coerceAtMost(shown.size)} / ${shown.size}",
                         style = MaterialTheme.typography.labelMedium, color = Color.White
@@ -152,8 +155,8 @@ private fun MediaApp() {
                     IconButton(onClick = { refresh++ }) {
                         Icon(Icons.Default.Refresh, "Refresh", tint = Color.White)
                     }
-                    IconButton(onClick = { picker.launch(null) }) {
-                        Icon(Icons.Default.FolderOpen, "Add folder", tint = Color.White)
+                    IconButton(onClick = { showFolderManager = true }) {
+                        Icon(Icons.Default.FolderOpen, "Manage folders", tint = Color.White)
                     }
                 }
                 Row(
@@ -180,21 +183,67 @@ private fun MediaApp() {
                 Row(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text("${folders.size} folders in your library", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
                     TextButton(onClick = {
                         folders.toList().forEach { uri ->
                             runCatching {
-                                context.contentResolver.releasePersistableUriPermission(
-                                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                )
+                                context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                         }
                         folders.clear()
                         prefs.edit().remove("folders").apply()
                         media = emptyList()
-                    }) { Text("Clear folders", color = Color.White) }
+                    }) { Text("Clear library", color = Color.White) }
                 }
+            }
+
+            if (showFolderManager) {
+                AlertDialog(
+                    onDismissRequest = { showFolderManager = false },
+                    title = { Text("Your folders") },
+                    text = {
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Add as many folders as you like. Android opens its folder picker separately for each one.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (folders.isEmpty()) Text("No folders selected yet.")
+                            folders.toList().forEach { uri ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder",
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    IconButton(onClick = {
+                                        runCatching {
+                                            context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        folders.remove(uri)
+                                        prefs.edit().putStringSet("folders", folders.map { it.toString() }.toSet()).apply()
+                                    }) {
+                                        Icon(Icons.Default.DeleteOutline, "Remove folder")
+                                    }
+                                }
+                            }
+                            OutlinedButton(onClick = { picker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Default.FolderOpen, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Add another folder")
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { showFolderManager = false }) { Text("Done") } },
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
             }
 
             detailsItem?.let { item ->
@@ -251,19 +300,43 @@ private fun MediaPage(
             Kind.VIDEO -> {
                 key(item.uri, isCurrent) {
                     if (isCurrent) {
-                        AndroidView(
-                            factory = { viewContext ->
-                                VideoView(viewContext).apply {
-                                    setVideoURI(item.uri)
-                                    setOnPreparedListener { player ->
-                                        player.isLooping = true
-                                        start()
+                        var videoView by remember(item.uri) { mutableStateOf<VideoView?>(null) }
+                        var playing by remember(item.uri) { mutableStateOf(true) }
+                        Box(Modifier.fillMaxSize()) {
+                            AndroidView(
+                                factory = { viewContext ->
+                                    VideoView(viewContext).apply {
+                                        videoView = this
+                                        setVideoURI(item.uri)
+                                        setOnPreparedListener { player ->
+                                            player.isLooping = true
+                                            start()
+                                            playing = true
+                                        }
                                     }
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                            onRelease = { it.stopPlayback() }
-                        )
+                                },
+                                modifier = Modifier.fillMaxSize().clickable {
+                                    videoView?.let { view ->
+                                        if (view.isPlaying) {
+                                            view.pause()
+                                            playing = false
+                                        } else {
+                                            view.start()
+                                            playing = true
+                                        }
+                                    }
+                                },
+                                onRelease = { it.stopPlayback(); videoView = null }
+                            )
+                            if (!playing) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    "Play video",
+                                    tint = Color.White,
+                                    modifier = Modifier.align(Alignment.Center).size(72.dp)
+                                )
+                            }
+                        }
                     } else {
                         MediaPlaceholder(item)
                     }
