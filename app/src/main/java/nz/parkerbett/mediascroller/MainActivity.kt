@@ -74,7 +74,6 @@ private fun MediaApp() {
     var filter by remember { mutableStateOf(Filter.ALL) }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    var isVideoPlaying by remember { mutableStateOf(false) }
     var showFolderManager by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -99,16 +98,8 @@ private fun MediaApp() {
         busy = false
     }
 
-    val shown = media.filter {
-        when (filter) {
-            Filter.ALL -> true
-            Filter.IMAGES -> it.kind == Kind.IMAGE
-            Filter.VIDEOS -> it.kind == Kind.VIDEO
-            Filter.AUDIO -> it.kind == Kind.AUDIO
-        }
-    }
-    val pagerState = key(filter, shown.size) { rememberPagerState(pageCount = { shown.size }) }
-    LaunchedEffect(pagerState.currentPage, filter) { isVideoPlaying = false }
+    val shown = media
+    val pagerState = rememberPagerState(pageCount = { shown.size })
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Color.Black,
@@ -130,57 +121,7 @@ private fun MediaApp() {
                     key = { page -> shown[page].uri.toString() }
                 ) { page ->
                     val item = shown[page]
-                    MediaPage(
-                        item = item,
-                        isCurrent = pagerState.currentPage == page,
-                        onVideoPlayingChanged = { playing ->
-                            if (pagerState.currentPage == page) isVideoPlaying = playing
-                        }
-                    )
-                }
-            }
-
-            // Floating header stays out of the way while a video is playing.
-            if (!isVideoPlaying) Column(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                    .background(Color(0x99000000)).padding(top = 8.dp, bottom = 8.dp)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("MediaScroller", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                        Text("YOUR MEDIA", style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
-                    }
-                    Text(
-                        if (shown.isEmpty()) "0 items" else "${(pagerState.currentPage + 1).coerceAtMost(shown.size)} / ${shown.size}",
-                        style = MaterialTheme.typography.labelMedium, color = Color.White
-                    )
-                    IconButton(onClick = { refresh++ }) {
-                        Icon(Icons.Default.Refresh, "Refresh", tint = Color.White)
-                    }
-                    IconButton(onClick = { showFolderManager = true }) {
-                        Icon(Icons.Default.FolderOpen, "Manage folders", tint = Color.White)
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Filter.entries.forEach { f ->
-                        FilterChip(
-                            selected = filter == f,
-                            onClick = { filter = f },
-                            label = { Text(f.label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color.White,
-                                selectedLabelColor = Color.Black,
-                                labelColor = Color.White,
-                                containerColor = Color(0x55333333)
-                            )
-                        )
-                    }
+                    MediaPage(item = item, isCurrent = pagerState.currentPage == page)
                 }
             }
 
@@ -275,11 +216,7 @@ private fun EmptyLibrary(onAddFolder: () -> Unit) {
 }
 
 @Composable
-private fun MediaPage(
-    item: Media,
-    isCurrent: Boolean,
-    onVideoPlayingChanged: (Boolean) -> Unit
-) {
+private fun MediaPage(item: Media, isCurrent: Boolean) {
     val context = LocalContext.current
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (item.kind) {
@@ -299,7 +236,6 @@ private fun MediaPage(
                                             player.isLooping = true
                                             start()
                                             playing = true
-                                            onVideoPlayingChanged(true)
                                         }
                                     }
                                 },
@@ -308,7 +244,6 @@ private fun MediaPage(
                                         if (view.isPlaying) {
                                             view.pause()
                                             playing = false
-                                            onVideoPlayingChanged(false)
                                         } else {
                                             view.start()
                                             playing = true
@@ -316,7 +251,7 @@ private fun MediaPage(
                                         }
                                     }
                                 },
-                                onRelease = { it.stopPlayback(); videoView = null; onVideoPlayingChanged(false) }
+                                onRelease = { it.stopPlayback(); videoView = null }
                             )
                             if (!playing) {
                                 Icon(
