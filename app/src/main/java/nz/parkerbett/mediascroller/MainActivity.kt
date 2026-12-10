@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -83,6 +84,7 @@ private fun MediaApp() {
     var selectedFavorite by remember { mutableStateOf<Media?>(null) }
     var selectedNote by remember { mutableStateOf<Media?>(null) }
     var selectedNoteText by remember { mutableStateOf("") }
+    var shuffleSeed by remember { mutableIntStateOf(-1) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -106,9 +108,9 @@ private fun MediaApp() {
         busy = false
     }
 
-    val shown = remember(media, section, metadataRevision) {
+    val shown = remember(media, section, metadataRevision, shuffleSeed) {
         when (section) {
-            LibrarySection.FEED -> media
+            LibrarySection.FEED -> if (shuffleSeed >= 0) media.shuffled(kotlin.random.Random(shuffleSeed)) else media
             LibrarySection.FAVORITES -> media.filter { it.kind == Kind.VIDEO && prefs.getBoolean("favorite_${it.uri.toString().hashCode()}", false) }
             LibrarySection.NOTES -> media.filter { !prefs.getString("note_${it.uri.toString().hashCode()}", "").isNullOrBlank() }
             LibrarySection.FOLDERS -> emptyList()
@@ -116,7 +118,7 @@ private fun MediaApp() {
     }
     val pagerState = rememberPagerState(pageCount = { shown.size })
 
-    LaunchedEffect(section) {
+    LaunchedEffect(section, shuffleSeed) {
         selectedFavorite = null
         selectedNote = null
         if (shown.isNotEmpty()) pagerState.scrollToPage(0)
@@ -233,6 +235,16 @@ private fun MediaApp() {
                     val item = shown[page]
                     MediaPage(item = item, isCurrent = pagerState.currentPage == page,
                         onMetadataChanged = { metadataRevision++ })
+                }
+            }
+
+            if (section == LibrarySection.FEED && media.isNotEmpty() && !busy) {
+                IconButton(
+                    onClick = { shuffleSeed = kotlin.random.Random.nextInt() },
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 16.dp)
+                        .size(48.dp).clip(CircleShape).background(Color(0x77000000))
+                ) {
+                    Icon(Icons.Default.Shuffle, contentDescription = "Shuffle feed", tint = Color.White)
                 }
             }
 
