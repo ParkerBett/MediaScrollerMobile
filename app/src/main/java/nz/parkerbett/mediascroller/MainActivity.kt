@@ -3,6 +3,7 @@ package nz.parkerbett.mediascroller
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.widget.VideoView
@@ -53,7 +54,7 @@ import kotlinx.coroutines.withContext
 
 private enum class Kind { IMAGE, VIDEO, AUDIO }
 private enum class Filter(val label: String) { ALL("All"), IMAGES("Images"), VIDEOS("Videos"), AUDIO("Audio") }
-private enum class LibrarySection { FEED, FAVORITES, NOTES }
+private enum class LibrarySection { FEED, FAVORITES, NOTES, FOLDERS }
 private data class Media(val uri: Uri, val name: String, val mime: String, val kind: Kind, val folder: String)
 
 class MainActivity : ComponentActivity() {
@@ -77,10 +78,11 @@ private fun MediaApp() {
     var filter by remember { mutableStateOf(Filter.ALL) }
     var busy by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    var showFolderManager by remember { mutableStateOf(false) }
     var section by remember { mutableStateOf(LibrarySection.FEED) }
     var metadataRevision by remember { mutableIntStateOf(0) }
     var selectedFavorite by remember { mutableStateOf<Media?>(null) }
+    var selectedNote by remember { mutableStateOf<Media?>(null) }
+    var selectedNoteText by remember { mutableStateOf("") }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -109,12 +111,14 @@ private fun MediaApp() {
             LibrarySection.FEED -> media
             LibrarySection.FAVORITES -> media.filter { it.kind == Kind.VIDEO && prefs.getBoolean("favorite_${it.uri.toString().hashCode()}", false) }
             LibrarySection.NOTES -> media.filter { !prefs.getString("note_${it.uri.toString().hashCode()}", "").isNullOrBlank() }
+            LibrarySection.FOLDERS -> emptyList()
         }
     }
     val pagerState = rememberPagerState(pageCount = { shown.size })
 
     LaunchedEffect(section) {
         selectedFavorite = null
+        selectedNote = null
         if (shown.isNotEmpty()) pagerState.scrollToPage(0)
     }
 
@@ -128,7 +132,7 @@ private fun MediaApp() {
                 busy -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Color.White)
                 }
-                folders.isEmpty() -> EmptyLibrary { showFolderManager = true }
+                folders.isEmpty() && section != LibrarySection.FOLDERS -> EmptyLibrary { section = LibrarySection.FOLDERS }
                 section == LibrarySection.FAVORITES && selectedFavorite == null -> {
                     if (shown.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -143,28 +147,68 @@ private fun MediaApp() {
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(shown, key = { it.uri.toString() }) { item ->
-                                Column(
-                                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-                                        .background(Color(0xFF202020))
-                                        .clickable { selectedFavorite = item }
-                                        .padding(12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Box(
-                                        Modifier.fillMaxWidth().height(112.dp)
-                                            .clip(MaterialTheme.shapes.small)
-                                            .background(Color(0xFF101010)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.Movie, contentDescription = null,
-                                            tint = Color.White, modifier = Modifier.size(42.dp))
-                                    }
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(item.name, color = Color.White, maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodyMedium)
-                                }
+                                MediaSelectionTile(item = item, onClick = { selectedFavorite = item })
                             }
+                        }
+                    }
+                }
+                section == LibrarySection.NOTES -> {
+                    if (shown.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No saved notes yet.", color = Color.White)
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxSize().padding(bottom = 88.dp, top = 12.dp),
+                            contentPadding = PaddingValues(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(shown, key = { it.uri.toString() }) { item ->
+                                MediaSelectionTile(item = item, onClick = {
+                                    selectedNote = item
+                                    selectedNoteText = prefs.getString("note_${item.uri.toString().hashCode()}", "").orEmpty()
+                                })
+                            }
+                        }
+                    }
+                }
+                section == LibrarySection.FOLDERS -> {
+                    Column(
+                        Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 100.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text("Folders", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+                        Text("Manage the folders included in your media library.", color = Color.LightGray)
+                        if (folders.isEmpty()) Text("No folders selected yet.", color = Color.LightGray)
+                        folders.toList().forEach { uri ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                                    .background(Color(0xFF202020)).padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.FolderOpen, null, tint = Color.White)
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder",
+                                    modifier = Modifier.weight(1f), color = Color.White,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                IconButton(onClick = {
+                                    runCatching {
+                                        context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    folders.remove(uri)
+                                    prefs.edit().putStringSet("folders", folders.map { it.toString() }.toSet()).apply()
+                                }) { Icon(Icons.Default.DeleteOutline, "Remove folder", tint = Color.White) }
+                            }
+                        }
+                        Button(onClick = { picker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.FolderOpen, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add another folder")
                         }
                     }
                 }
@@ -234,8 +278,8 @@ private fun MediaApp() {
                         )
                     )
                     NavigationBarItem(
-                        selected = showFolderManager,
-                        onClick = { showFolderManager = true },
+                        selected = section == LibrarySection.FOLDERS,
+                        onClick = { section = LibrarySection.FOLDERS },
                         icon = { Icon(Icons.Default.FolderOpen, contentDescription = "Folders") },
                         label = { Text("Folders") },
                         colors = NavigationBarItemDefaults.colors(
@@ -247,52 +291,64 @@ private fun MediaApp() {
                 }
             }
 
-            if (showFolderManager) {
-                AlertDialog(
-                    onDismissRequest = { showFolderManager = false },
-                    title = { Text("Your folders") },
-                    text = {
-                        Column(
-                            Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                "Add as many folders as you like. Android opens its folder picker separately for each one.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (folders.isEmpty()) Text("No folders selected yet.")
-                            folders.toList().forEach { uri ->
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder",
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    IconButton(onClick = {
-                                        runCatching {
-                                            context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        folders.remove(uri)
-                                        prefs.edit().putStringSet("folders", folders.map { it.toString() }.toSet()).apply()
-                                    }) {
-                                        Icon(Icons.Default.DeleteOutline, "Remove folder")
-                                    }
-                                }
-                            }
-                            OutlinedButton(onClick = { picker.launch(null) }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Default.FolderOpen, null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Add another folder")
-                            }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { showFolderManager = false }) { Text("Done") } },
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            }
 
+        }
+    }
+}
+
+@Composable
+private fun MediaSelectionTile(item: Media, onClick: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+            .background(Color(0xFF202020)).clickable(onClick = onClick)
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(9f / 16f).background(Color(0xFF101010))) {
+            MediaThumbnail(item)
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Color(0x99000000)).padding(horizontal = 10.dp, vertical = 9.dp)
+            ) {
+                Text(item.name, color = Color.White, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaThumbnail(item: Media) {
+    val context = LocalContext.current
+    var bitmap by remember(item.uri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(item.uri) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, item.uri)
+                    retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally {
+                    retriever.release()
+                }
+            }.getOrNull()
+        }
+    }
+    if (bitmap != null) {
+        androidx.compose.foundation.Image(
+            bitmap = bitmap!!.asImageBitmap(),
+            contentDescription = item.name,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+    } else {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                when (item.kind) {
+                    Kind.IMAGE -> Icons.Default.Image
+                    Kind.VIDEO -> Icons.Default.Movie
+                    Kind.AUDIO -> Icons.Default.AudioFile
+                },
+                contentDescription = null, tint = Color.White, modifier = Modifier.size(42.dp)
+            )
         }
     }
 }
