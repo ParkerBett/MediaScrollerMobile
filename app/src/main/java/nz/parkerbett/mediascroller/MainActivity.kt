@@ -112,7 +112,7 @@ private fun MediaApp() {
     }
     val pagerState = rememberPagerState(pageCount = { shown.size })
 
-    LaunchedEffect(section) { pagerState.scrollToPage(0) }
+    LaunchedEffect(section) { if (shown.isNotEmpty()) pagerState.scrollToPage(0) }
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Color.Black,
@@ -305,7 +305,6 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                                         } else {
                                             view.start()
                                             playing = true
-                                            onVideoPlayingChanged(true)
                                         }
                                     }
                                 },
@@ -385,7 +384,7 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
 
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth(0.82f)
-                .padding(start = 18.dp, bottom = 76.dp, end = 8.dp)
+                .padding(start = 18.dp, bottom = 104.dp, end = 8.dp)
         ) {
             Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
