@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private enum class Kind { IMAGE, VIDEO, AUDIO }
@@ -216,8 +217,10 @@ private fun MediaApp() {
                 }
                 section == LibrarySection.FAVORITES && selectedFavorite != null -> {
                     Box(Modifier.fillMaxSize()) {
-                        MediaPage(item = selectedFavorite!!, isCurrent = true,
-                            onMetadataChanged = { metadataRevision++ })
+                        Box(Modifier.fillMaxSize().padding(bottom = 80.dp)) {
+                            MediaPage(item = selectedFavorite!!, isCurrent = true,
+                                onMetadataChanged = { metadataRevision++ })
+                        }
                         TextButton(
                             onClick = { selectedFavorite = null },
                             modifier = Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 8.dp)
@@ -229,7 +232,7 @@ private fun MediaApp() {
                 }
                 else -> VerticalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().padding(bottom = 80.dp),
                     key = { page -> shown[page].uri.toString() }
                 ) { page ->
                     val item = shown[page]
@@ -239,12 +242,17 @@ private fun MediaApp() {
             }
 
             if (section == LibrarySection.FEED && media.isNotEmpty() && !busy) {
-                IconButton(
+                FilledTonalButton(
                     onClick = { shuffleSeed = kotlin.random.Random.nextInt() },
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 16.dp)
-                        .size(48.dp).clip(CircleShape).background(Color(0x77000000))
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 16.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Color(0xCC202020),
+                        contentColor = Color.White
+                    )
                 ) {
-                    Icon(Icons.Default.Shuffle, contentDescription = "Shuffle feed", tint = Color.White)
+                    Icon(Icons.Default.Shuffle, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Shuffle")
                 }
             }
 
@@ -415,15 +423,38 @@ private fun EmptyLibrary(onAddFolder: () -> Unit) {
 @Composable
 private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> Unit) {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("media_scroller", 0) }
+    val itemKey = remember(item.uri) { item.uri.toString().hashCode().toString() }
+    var favorite by remember(item.uri) { mutableStateOf(prefs.getBoolean("favorite_$itemKey", false)) }
+    var note by remember(item.uri) { mutableStateOf(prefs.getString("note_$itemKey", "").orEmpty()) }
+    var showNotes by remember(item.uri) { mutableStateOf(false) }
+
+    var videoView by remember(item.uri) { mutableStateOf<VideoView?>(null) }
+    var playing by remember(item.uri) { mutableStateOf(false) }
+    var durationMs by remember(item.uri) { mutableLongStateOf(0L) }
+    var positionMs by remember(item.uri) { mutableLongStateOf(0L) }
+    var seekPosition by remember(item.uri) { mutableFloatStateOf(0f) }
+    var seeking by remember(item.uri) { mutableStateOf(false) }
+
+    LaunchedEffect(videoView, isCurrent, seeking) {
+        while (isCurrent && videoView != null) {
+            val view = videoView
+            if (view != null && !seeking) {
+                positionMs = view.currentPosition.coerceAtLeast(0).toLong()
+                durationMs = view.duration.coerceAtLeast(0).toLong()
+                seekPosition = positionMs.toFloat()
+            }
+            delay(250)
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        when (item.kind) {
-            Kind.IMAGE -> if (isCurrent) ImageContent(item) else MediaPlaceholder(item)
-            Kind.VIDEO -> {
-                key(item.uri, isCurrent) {
-                    if (isCurrent) {
-                        var videoView by remember(item.uri) { mutableStateOf<VideoView?>(null) }
-                        var playing by remember(item.uri) { mutableStateOf(true) }
-                        Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+                when (item.kind) {
+                    Kind.IMAGE -> if (isCurrent) ImageContent(item) else MediaPlaceholder(item)
+                    Kind.VIDEO -> {
+                        if (isCurrent) {
                             AndroidView(
                                 factory = { viewContext ->
                                     VideoView(viewContext).apply {
@@ -431,6 +462,11 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                                         setVideoURI(item.uri)
                                         setOnPreparedListener { player ->
                                             player.isLooping = true
+                                            durationMs = player.duration.coerceAtLeast(0).toLong()
+                                            start()
+                                            playing = true
+                                        }
+                                        setOnCompletionListener {
                                             start()
                                             playing = true
                                         }
@@ -447,7 +483,10 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                                         }
                                     }
                                 },
-                                onRelease = { it.stopPlayback(); videoView = null }
+                                onRelease = {
+                                    it.stopPlayback()
+                                    if (videoView === it) videoView = null
+                                }
                             )
                             if (!playing) {
                                 Icon(
@@ -457,33 +496,75 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                                     modifier = Modifier.align(Alignment.Center).size(72.dp)
                                 )
                             }
+                        } else {
+                            MediaPlaceholder(item)
                         }
-                    } else {
-                        MediaPlaceholder(item)
+                    }
+                    Kind.AUDIO -> MediaPlaceholder(item)
+                }
+            }
+
+            Column(
+                Modifier.fillMaxWidth().background(Color(0xFF171717))
+                    .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.name, color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(item.folder, color = Color.LightGray,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            when (item.kind) {
+                                Kind.IMAGE -> "PHOTO"
+                                Kind.VIDEO -> "VIDEO"
+                                Kind.AUDIO -> "AUDIO"
+                            },
+                            color = Color(0xFFFF8295),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    FeedAction(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        if (favorite) "Favorited" else "Favorite") {
+                        favorite = !favorite
+                        prefs.edit().putBoolean("favorite_$itemKey", favorite).apply()
+                        onMetadataChanged()
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FeedAction(Icons.Default.Notes, "Notes") { showNotes = true }
+                }
+
+                if (item.kind == Kind.VIDEO && isCurrent) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(formatTime(positionMs), color = Color.LightGray,
+                            style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = if (durationMs > 0) seekPosition.coerceIn(0f, durationMs.toFloat()) else 0f,
+                            onValueChange = {
+                                seeking = true
+                                seekPosition = it
+                            },
+                            onValueChangeFinished = {
+                                videoView?.seekTo(seekPosition.toInt())
+                                positionMs = seekPosition.toLong()
+                                seeking = false
+                            },
+                            valueRange = 0f..(durationMs.coerceAtLeast(1L).toFloat()),
+                            enabled = durationMs > 0,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFFFF8295),
+                                activeTrackColor = Color(0xFFFF8295)
+                            )
+                        )
+                        Text(formatTime(durationMs), color = Color.LightGray,
+                            style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
-            Kind.AUDIO -> MediaPlaceholder(item)
-        }
-
-        val prefs = remember { context.getSharedPreferences("media_scroller", 0) }
-        val itemKey = remember(item.uri) { item.uri.toString().hashCode().toString() }
-        var favorite by remember(item.uri) { mutableStateOf(prefs.getBoolean("favorite_$itemKey", false)) }
-        var note by remember(item.uri) { mutableStateOf(prefs.getString("note_$itemKey", "").orEmpty()) }
-        var showNotes by remember(item.uri) { mutableStateOf(false) }
-
-        Row(
-            Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FeedAction(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                if (favorite) "Saved" else "Favorite") {
-                favorite = !favorite
-                prefs.edit().putBoolean("favorite_$itemKey", favorite).apply()
-                onMetadataChanged()
-            }
-            FeedAction(Icons.Default.Notes, "Notes") { showNotes = true }
         }
 
         if (showNotes) {
@@ -515,26 +596,14 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                 }
             )
         }
-
-        Column(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth(0.82f)
-                .padding(start = 18.dp, bottom = 132.dp, end = 8.dp)
-        ) {
-            Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            Text(item.folder, color = Color.LightGray, style = MaterialTheme.typography.bodySmall,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                when (item.kind) {
-                    Kind.IMAGE -> "PHOTO"
-                    Kind.VIDEO -> "VIDEO"
-                    Kind.AUDIO -> "AUDIO"
-                },
-                color = Color(0xFFFF8295), style = MaterialTheme.typography.labelSmall
-            )
-        }
     }
+}
+
+private fun formatTime(milliseconds: Long): String {
+    val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "%d:%02d".format(minutes, seconds)
 }
 
 @Composable
