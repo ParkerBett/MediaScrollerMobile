@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.MediaItem as PlayerMediaItem
+import androidx.media3.common.SeekParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +60,7 @@ import kotlinx.coroutines.withContext
 private enum class Kind { IMAGE, VIDEO, AUDIO }
 private enum class Filter(val label: String) { ALL("All"), IMAGES("Images"), VIDEOS("Videos"), AUDIO("Audio") }
 private enum class LibrarySection { FEED, FAVORITES, NOTES, FOLDERS }
-private data class Media(val uri: Uri, val name: String, val mime: String, val kind: Kind, val folder: String)
+private data class Media(val uri: Uri, val name: String, val mime: String, val kind: Kind, val folder: String, val folderUri: Uri)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,6 +86,8 @@ private fun MediaApp() {
     var section by remember { mutableStateOf(LibrarySection.FEED) }
     var metadataRevision by remember { mutableIntStateOf(0) }
     var selectedFavorite by remember { mutableStateOf<Media?>(null) }
+    var selectedFolder by remember { mutableStateOf<Uri?>(null) }
+    var selectedFolderMedia by remember { mutableStateOf<Media?>(null) }
     var selectedNote by remember { mutableStateOf<Media?>(null) }
     var selectedNoteText by remember { mutableStateOf("") }
     var shuffleSeed by remember { mutableIntStateOf(-1) }
@@ -104,7 +107,7 @@ private fun MediaApp() {
         media = withContext(Dispatchers.IO) {
             buildList {
                 folders.forEach { uri ->
-                    DocumentFile.fromTreeUri(context, uri)?.let { scan(it, it.name ?: "Folder", this, 0) }
+                    DocumentFile.fromTreeUri(context, uri)?.let { scan(it, it.name ?: "Folder", uri, this, 0) }
                 }
             }.sortedBy { it.name.lowercase() }
         }
@@ -123,6 +126,8 @@ private fun MediaApp() {
 
     LaunchedEffect(section, shuffleSeed) {
         selectedFavorite = null
+        selectedFolder = null
+        selectedFolderMedia = null
         selectedNote = null
         if (shown.isNotEmpty()) pagerState.scrollToPage(0)
     }
@@ -179,6 +184,56 @@ private fun MediaApp() {
                         }
                     }
                 }
+                section == LibrarySection.FOLDERS && selectedFolder != null && selectedFolderMedia != null -> {
+                    Box(Modifier.fillMaxSize().padding(bottom = 144.dp)) {
+                        MediaPage(
+                            item = selectedFolderMedia!!,
+                            isCurrent = true,
+                            onMetadataChanged = { metadataRevision++ }
+                        )
+                        TextButton(
+                            onClick = { selectedFolderMedia = null },
+                            modifier = Modifier.align(Alignment.TopStart).padding(top = 8.dp, start = 8.dp)
+                        ) { Text("Back to folder", color = Color.White) }
+                    }
+                }
+                section == LibrarySection.FOLDERS && selectedFolder != null -> {
+                    val folderItems = media.filter {
+                        it.folderUri == selectedFolder && (it.kind == Kind.IMAGE || it.kind == Kind.VIDEO)
+                    }
+                    Column(Modifier.fillMaxSize().padding(bottom = 88.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { selectedFolder = null }) { Text("Back") }
+                            Text(
+                                DocumentFile.fromTreeUri(context, selectedFolder!!)?.name ?: "Folder",
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (folderItems.isEmpty()) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("No photos or videos in this folder.", color = Color.LightGray)
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(folderItems, key = { it.uri.toString() }) { item ->
+                                    MediaSelectionTile(item = item, onClick = { selectedFolderMedia = item })
+                                }
+                            }
+                        }
+                    }
+                }
                 section == LibrarySection.FOLDERS -> {
                     Column(
                         Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 100.dp)
@@ -186,21 +241,28 @@ private fun MediaApp() {
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text("Folders", color = Color.White, style = MaterialTheme.typography.headlineSmall)
-                        Text("Manage the folders included in your media library.", color = Color.LightGray)
+                        Text("Manage folders and browse their photos and videos.", color = Color.LightGray)
                         if (folders.isEmpty()) Text("No folders selected yet.", color = Color.LightGray)
                         folders.toList().forEach { uri ->
                             Row(
                                 Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-                                    .background(Color(0xFF202020)).padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .background(Color(0xFF202020))
+                                    .clickable { selectedFolder = uri }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Default.FolderOpen, null, tint = Color.White)
                                 Spacer(Modifier.width(12.dp))
-                                Text(
-                                    DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder",
-                                    modifier = Modifier.weight(1f), color = Color.White,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        DocumentFile.fromTreeUri(context, uri)?.name ?: "Selected folder",
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text("Browse photos and videos", color = Color.LightGray,
+                                        style = MaterialTheme.typography.labelSmall)
+                                }
                                 IconButton(onClick = {
                                     runCatching {
                                         context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -219,7 +281,7 @@ private fun MediaApp() {
                 }
                 section == LibrarySection.FAVORITES && selectedFavorite != null -> {
                     Box(Modifier.fillMaxSize()) {
-                        Box(Modifier.fillMaxSize().padding(bottom = 112.dp)) {
+                        Box(Modifier.fillMaxSize().padding(bottom = 144.dp)) {
                             MediaPage(item = selectedFavorite!!, isCurrent = true,
                                 onMetadataChanged = { metadataRevision++ })
                         }
@@ -234,7 +296,7 @@ private fun MediaApp() {
                 }
                 else -> VerticalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize().padding(bottom = 112.dp),
+                    modifier = Modifier.fillMaxSize().padding(bottom = 144.dp),
                     key = { page -> shown[page].uri.toString() }
                 ) { page ->
                     val item = shown[page]
@@ -252,7 +314,7 @@ private fun MediaApp() {
                 ) {
                     NavigationBarItem(
                         selected = section == LibrarySection.FEED,
-                        onClick = { section = LibrarySection.FEED },
+                        onClick = { section = LibrarySection.FEED; selectedFolder = null; selectedFolderMedia = null },
                         icon = { Icon(Icons.Default.Home, contentDescription = "Feed") },
                         label = { Text("Feed") },
                         colors = NavigationBarItemDefaults.colors(
@@ -265,7 +327,7 @@ private fun MediaApp() {
                     )
                     NavigationBarItem(
                         selected = section == LibrarySection.FAVORITES,
-                        onClick = { section = LibrarySection.FAVORITES },
+                        onClick = { section = LibrarySection.FAVORITES; selectedFolder = null; selectedFolderMedia = null },
                         icon = { Icon(Icons.Default.Favorite, contentDescription = "Favorites") },
                         label = { Text("Favorites") },
                         colors = NavigationBarItemDefaults.colors(
@@ -276,7 +338,7 @@ private fun MediaApp() {
                     )
                     NavigationBarItem(
                         selected = section == LibrarySection.NOTES,
-                        onClick = { section = LibrarySection.NOTES },
+                        onClick = { section = LibrarySection.NOTES; selectedFolder = null; selectedFolderMedia = null },
                         icon = { Icon(Icons.Default.Notes, contentDescription = "Notes") },
                         label = { Text("Notes") },
                         colors = NavigationBarItemDefaults.colors(
@@ -287,7 +349,7 @@ private fun MediaApp() {
                     )
                     NavigationBarItem(
                         selected = section == LibrarySection.FOLDERS,
-                        onClick = { section = LibrarySection.FOLDERS },
+                        onClick = { section = LibrarySection.FOLDERS; selectedFolder = null; selectedFolderMedia = null },
                         icon = { Icon(Icons.Default.FolderOpen, contentDescription = "Folders") },
                         label = { Text("Folders") },
                         colors = NavigationBarItemDefaults.colors(
@@ -423,6 +485,8 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
     var positionMs by remember(item.uri) { mutableLongStateOf(0L) }
     var seekPosition by remember(item.uri) { mutableFloatStateOf(0f) }
     var seeking by remember(item.uri) { mutableStateOf(false) }
+    var playbackSpeed by remember(item.uri) { mutableFloatStateOf(1f) }
+    var speedMenuExpanded by remember(item.uri) { mutableStateOf(false) }
 
     LaunchedEffect(player, isCurrent, seeking) {
         while (isCurrent && player != null) {
@@ -446,6 +510,7 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                             AndroidView(
                                 factory = { viewContext ->
                                     val exoPlayer = ExoPlayer.Builder(viewContext).build().apply {
+                                        setSeekParameters(SeekParameters.EXACT)
                                         setMediaItem(PlayerMediaItem.fromUri(item.uri))
                                         repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
                                         addListener(object : androidx.media3.common.Player.Listener {
@@ -460,6 +525,7 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                                         prepare()
                                         playWhenReady = true
                                     }
+                                    exoPlayer.setPlaybackSpeed(playbackSpeed)
                                     player = exoPlayer
                                     PlayerView(viewContext).apply {
                                         useController = false
@@ -524,7 +590,34 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                     }
                     if (onShuffle != null) {
                         FeedAction(Icons.Default.Shuffle, "Shuffle", onShuffle)
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    if (item.kind == Kind.VIDEO) {
+                        Box {
+                            TextButton(
+                                onClick = { speedMenuExpanded = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("${playbackSpeed}x", color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge)
+                            }
+                            DropdownMenu(
+                                expanded = speedMenuExpanded,
+                                onDismissRequest = { speedMenuExpanded = false }
+                            ) {
+                                (1..30).map { it / 10f }.forEach { speed ->
+                                    DropdownMenuItem(
+                                        text = { Text("${"%.1f".format(speed)}x") },
+                                        onClick = {
+                                            playbackSpeed = speed
+                                            player?.setPlaybackSpeed(speed)
+                                            speedMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
                     }
                     FeedAction(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         if (favorite) "Favorited" else "Favorite") {
@@ -532,7 +625,7 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                         prefs.edit().putBoolean("favorite_$itemKey", favorite).apply()
                         onMetadataChanged()
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     FeedAction(Icons.Default.Notes, "Notes") { showNotes = true }
                 }
 
@@ -690,10 +783,10 @@ private fun FeedAction(
     }
 }
 
-private fun scan(dir: DocumentFile, root: String, out: MutableList<Media>, depth: Int) {
+private fun scan(dir: DocumentFile, root: String, rootUri: Uri, out: MutableList<Media>, depth: Int) {
     if (depth > 20 || !dir.isDirectory || !dir.canRead()) return
     dir.listFiles().forEach { file ->
-        if (file.isDirectory) scan(file, root, out, depth + 1)
+        if (file.isDirectory) scan(file, root, rootUri, out, depth + 1)
         else {
             val mime = file.type ?: mimeFromName(file.name.orEmpty())
             val kind = when {
@@ -703,7 +796,7 @@ private fun scan(dir: DocumentFile, root: String, out: MutableList<Media>, depth
                 else -> null
             }
             if (kind != null) out.add(
-                Media(file.uri, file.name ?: "Unnamed", mime, kind, root)
+                Media(file.uri, file.name ?: "Unnamed", mime, kind, root, rootUri)
             )
         }
     }
