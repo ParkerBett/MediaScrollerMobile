@@ -447,7 +447,7 @@ private fun MediaPage(item: Media, isCurrent: Boolean, onMetadataChanged: () -> 
                                 factory = { viewContext ->
                                     val exoPlayer = ExoPlayer.Builder(viewContext).build().apply {
                                         setMediaItem(PlayerMediaItem.fromUri(item.uri))
-                                        repeatMode = ExoPlayer.REPEAT_MODE_ONE
+                                        repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
                                         addListener(object : androidx.media3.common.Player.Listener {
                                             override fun onPlaybackStateChanged(playbackState: Int) {
                                                 durationMs = duration.coerceAtLeast(0L)
