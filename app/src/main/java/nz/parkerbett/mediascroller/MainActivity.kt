@@ -291,7 +291,35 @@ private fun MediaApp() {
                 }
             }
 
-
+            if (selectedNote != null) {
+                AlertDialog(
+                    onDismissRequest = { selectedNote = null },
+                    title = {
+                        Text(selectedNote!!.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
+                    text = {
+                        OutlinedTextField(
+                            value = selectedNoteText,
+                            onValueChange = { selectedNoteText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 4,
+                            maxLines = 10
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val key = "note_${selectedNote!!.uri.toString().hashCode()}"
+                            prefs.edit().putString(key, selectedNoteText).apply()
+                            metadataRevision++
+                            selectedNote = null
+                        }) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { selectedNote = null }) { Text("Close") }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            }
         }
     }
 }
